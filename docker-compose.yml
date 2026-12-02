@@ -1,0 +1,19 @@
+services:
+  rag-assistant:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: enterprise-rag-assistant
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # 容器内默认采用轻量 CPU 推理，零显卡依赖即可在任意机器一键启动
+      - DEVICE=cpu
+    volumes:
+      # 挂载宿主机已下载好的 BGE 向量与 Reranker 模型（只读）
+      - ./models:/app/models:ro
+      # 挂载宿主机 PDF 语料、FAISS/BM25 索引及评测结果（持久化）
+      - ./data:/app/data
+    restart: unless-stopped

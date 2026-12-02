@@ -1,0 +1,37 @@
+[project]
+name = "enterprise-rag-assistant"
+version = "0.1.0"
+description = "企业多源知识库问答系统（保表切块 + 双路混合检索重排 + 编号锚定溯源 + 安全计算工具调用）"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "pymupdf>=1.24.10",
+    "pymupdf4llm>=0.0.17",
+    "faiss-cpu>=1.8.0",
+    "rank-bm25>=0.2.2",
+    "jieba>=0.42.1",
+    "sentence-transformers>=3.1.0",
+    "modelscope>=1.18.0",
+    "openai>=1.50.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.31.0",
+    "python-multipart>=0.0.12",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.5.0",
+    "numpy>=1.26.0,<3.0.0",
+    "tqdm>=4.66.0",
+]
+
+[[tool.uv.index]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

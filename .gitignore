@@ -1,0 +1,23 @@
+# 环境变量与密钥（严禁提交到 GitHub）
+.env
+
+# Python 虚拟环境与缓存
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 本地大模型权重（体积较大，使用 scripts/download_models.py 下载）
+models/
+
+# 构建生成的本地索引产物（原始语料与评测集可选择性保留）
+data/index/
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.hallmark/

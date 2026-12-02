@@ -1,0 +1,12 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.env
+models
+data
+.vscode
+.idea
+docs/deepseek_prompts
+tests
