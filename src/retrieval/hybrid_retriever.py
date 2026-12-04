@@ -5,9 +5,16 @@
 
 from __future__ import annotations
 
+import pickle
+import sys
 from pathlib import Path
+
+import faiss
+import numpy as np
+
 from src.config import settings
-from src.schemas import RetrievedChunk
+from src.ingestion.indexer import tokenize_zh
+from src.schemas import DocumentChunk, RetrievedChunk
 
 
 class HybridRetriever:
@@ -19,10 +26,40 @@ class HybridRetriever:
         embedding_model_dir: Path = settings.embedding_model_dir,
         device: str | None = None,
     ) -> None:
-        self.index_dir = index_dir
-        self.embedding_model_dir = embedding_model_dir
+        self.index_dir = Path(index_dir)
+        self.embedding_model_dir = Path(embedding_model_dir)
         self.device = device or settings.resolve_device()
-        # TODO [Step 04]: 加载 chunks.jsonl、faiss.index、bm25.pkl 与 SentenceTransformer 模型
+
+        chunks_path = self.index_dir / "chunks.jsonl"
+        faiss_path = self.index_dir / "faiss.index"
+        bm25_path = self.index_dir / "bm25.pkl"
+        missing = [path.name for path in (chunks_path, faiss_path, bm25_path) if not path.is_file()]
+        if missing:
+            raise FileNotFoundError(
+                f"索引目录 {self.index_dir} 缺少 {', '.join(missing)}。"
+                "请先运行 uv run python scripts/build_index.py"
+            )
+        if not self.embedding_model_dir.is_dir() or not any(self.embedding_model_dir.iterdir()):
+            raise FileNotFoundError(
+                f"模型目录不存在、不是目录或为空：{self.embedding_model_dir}。"
+                "请先运行 uv run python scripts/download_models.py"
+            )
+
+        with chunks_path.open(encoding="utf-8") as stream:
+            self.chunks = [DocumentChunk.model_validate_json(line) for line in stream if line.strip()]
+        self.bm25 = pickle.loads(bm25_path.read_bytes())
+        try:
+            index_bytes = np.frombuffer(faiss_path.read_bytes(), dtype=np.uint8)
+            self.faiss_index = faiss.deserialize_index(index_bytes)
+        except Exception:
+            self.faiss_index = faiss.read_index(str(faiss_path))
+
+        if len(self.chunks) != self.faiss_index.ntotal or len(self.chunks) != self.bm25.corpus_size:
+            raise ValueError("索引条数不一致。请重新运行 uv run python scripts/build_index.py")
+
+        from sentence_transformers import SentenceTransformer
+
+        self.model = SentenceTransformer(str(self.embedding_model_dir), device=self.device)
 
     def retrieve(
         self,
@@ -30,15 +67,81 @@ class HybridRetriever:
         top_k: int = settings.rerank_candidates,
         use_hybrid: bool = True,
     ) -> list[RetrievedChunk]:
-        """执行召回并返回候选切片列表。
+        """执行向量单路或双路召回，返回最多 top_k 个候选切片。"""
+        stripped_query = query.strip()
+        if not stripped_query or top_k <= 0 or not self.chunks:
+            return []
 
-        核心防坑约束：
-        1. **BGE 查询指令前缀**：对用户 `query` 编码向量时，**必须拼接**
-           `settings.bge_query_instruction + query`，并开启 `normalize_embeddings=True`！
-        2. 当 `use_hybrid=False`（用于 Baseline 消融对比）时，仅返回 FAISS 稠密检索前 `top_k` 结果。
-        3. 当 `use_hybrid=True` 时，分别取 FAISS `settings.dense_top_k` 与 BM25 `settings.bm25_top_k`，
-           按倒数秩融合公式计算：
-           `rrf_score(d) = 1 / (rrf_k + dense_rank) + 1 / (rrf_k + bm25_rank)`（未命中某一路则该项为 0），
-           按 `rrf_score` 降序返回前 `top_k` 个 `RetrievedChunk`。
-        """
-        raise NotImplementedError("请使用 docs/deepseek_prompts/step_04_hybrid_retriever.md 指导 DeepSeek 实现")
+        embedding = self.model.encode(
+            [settings.bge_query_instruction + stripped_query],
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        query_vec = np.ascontiguousarray(embedding, dtype=np.float32)
+        if query_vec.ndim == 1:
+            query_vec = query_vec.reshape(1, -1)
+
+        dense_limit = settings.dense_top_k if use_hybrid else top_k
+        dense_k = min(dense_limit, len(self.chunks))
+        scores, indices = self.faiss_index.search(query_vec, dense_k)
+        dense_hits = {
+            int(idx): (rank, float(score))
+            for rank, (idx, score) in enumerate(zip(indices[0], scores[0]), start=1)
+            if 0 <= idx < len(self.chunks)
+        }
+        if not use_hybrid:
+            return [
+                RetrievedChunk(chunk=self.chunks[idx], dense_rank=rank, dense_score=score)
+                for idx, (rank, score) in dense_hits.items()
+            ]
+
+        tokens = tokenize_zh(query)
+        bm25_hits: dict[int, int] = {}
+        if tokens:
+            positive_scores = [
+                (idx, float(score))
+                for idx, score in enumerate(self.bm25.get_scores(tokens))
+                if float(score) > 0.0
+            ]
+            positive_scores.sort(key=lambda hit: (-hit[1], hit[0]))
+            bm25_hits = {
+                idx: rank
+                for rank, (idx, _) in enumerate(positive_scores[:settings.bm25_top_k], start=1)
+            }
+
+        rrf_k = settings.rrf_k
+        rrf_scores = {idx: 1.0 / (rrf_k + rank) for idx, (rank, _) in dense_hits.items()}
+        for idx, rank in bm25_hits.items():
+            rrf_scores[idx] = rrf_scores.get(idx, 0.0) + 1.0 / (rrf_k + rank)
+
+        ranked_indices = sorted(
+            rrf_scores,
+            key=lambda idx: (-rrf_scores[idx], -dense_hits.get(idx, (None, float("-inf")))[1], idx),
+        )
+        results = []
+        for idx in ranked_indices[:top_k]:
+            dense_rank, dense_score = dense_hits.get(idx, (None, None))
+            results.append(
+                RetrievedChunk(
+                    chunk=self.chunks[idx],
+                    dense_rank=dense_rank,
+                    dense_score=dense_score,
+                    bm25_rank=bm25_hits.get(idx),
+                    rrf_score=rrf_scores[idx],
+                )
+            )
+        return results
+
+
+if __name__ == "__main__":
+    query = sys.argv[1] if len(sys.argv) > 1 else "差旅住宿报销标准"
+    retriever = HybridRetriever()
+    for use_hybrid in (False, True):
+        mode = "双路 RRF" if use_hybrid else "FAISS 单路"
+        print(f"\n{mode}（use_hybrid={use_hybrid}）")
+        for hit in retriever.retrieve(query, top_k=3, use_hybrid=use_hybrid):
+            print(
+                f"{hit.chunk.doc_name} 第 {hit.chunk.page_num} 页 | "
+                f"dense_rank={hit.dense_rank} bm25_rank={hit.bm25_rank} "
+                f"dense_score={hit.dense_score} rrf_score={hit.rrf_score:.6f}"
+            )
