@@ -5,19 +5,41 @@
 
 from __future__ import annotations
 
+import pickle
+import re
 from pathlib import Path
+from string import punctuation
+
+import faiss
+import jieba
+import numpy as np
+from rank_bm25 import BM25Okapi
+
 from src.config import settings
 from src.schemas import DocumentChunk
 
 
-def tokenize_zh(text: str) -> list[str]:
-    """中文 BM25 分词函数（供建库与检索两端共用，确保分词口径 100% 一致）。
+_IDENTIFIER = re.compile(r"(?<![a-z0-9])([a-z0-9]+(?:-[a-z0-9]+)+)(?![a-z0-9])")
+_PUNCTUATION = set(punctuation + "，。！？；：、（）【】《》〈〉「」『』“”‘’〔〕［］｛｝…—·～") - {"%"}
+_STOP_WORDS = set(
+    "的 了 在 是 和 与 或 及 文档 章节 正文 吗 呢 啊 吧 就 都 而 对 为 "
+    "等 中 上 下 于 将 可 以 被 把 这 那".split()
+)
 
-    设计约束：
-    1. 使用 `jieba.lcut` 分词，统一转小写，剔除空白符与长度为 1 的常见标点符号。
-    2. 保留数字、年份（如 '2024'）、百分比与英文编号，保障精确词项匹配能力。
-    """
-    raise NotImplementedError("请使用 docs/deepseek_prompts/step_03_indexer.md 指导 DeepSeek 实现")
+
+def tokenize_zh(text: str) -> list[str]:
+    """为建库和检索提供一致的 BM25 分词，保留带连字符的完整编号。"""
+    tokens = []
+    # 捕获组让 split 交替返回普通文本和完整编号。
+    for position, part in enumerate(_IDENTIFIER.split(text.lower())):
+        if position % 2:
+            tokens.append(part)
+        else:
+            tokens.extend(
+                token for token in jieba.lcut(part)
+                if token.strip() and token not in _PUNCTUATION and token not in _STOP_WORDS
+            )
+    return tokens
 
 
 class IndexBuilder:
@@ -29,8 +51,8 @@ class IndexBuilder:
         index_dir: Path = settings.index_dir,
         device: str | None = None,
     ) -> None:
-        self.embedding_model_dir = embedding_model_dir
-        self.index_dir = index_dir
+        self.embedding_model_dir = Path(embedding_model_dir)
+        self.index_dir = Path(index_dir)
         self.device = device or settings.resolve_device()
 
     def build_and_save(self, chunks: list[DocumentChunk], batch_size: int = 32) -> None:
@@ -42,4 +64,37 @@ class IndexBuilder:
            **不加** 查询前缀，但**必须开启 `normalize_embeddings=True`**），存入 `faiss.IndexFlatIP(dim)`。
         3. `index_dir / "bm25.pkl"`：对每个 `chunk.text` 调用 `tokenize_zh` 后构建 `BM25Okapi` 并序列化。
         """
-        raise NotImplementedError("请使用 docs/deepseek_prompts/step_03_indexer.md 指导 DeepSeek 实现")
+        if not chunks:
+            raise ValueError("chunks 列表不能为空")
+        if not self.embedding_model_dir.is_dir() or not any(self.embedding_model_dir.iterdir()):
+            raise FileNotFoundError(
+                f"模型目录不存在、不是目录或为空：{self.embedding_model_dir}。"
+                "请先运行 uv run python scripts/download_models.py"
+            )
+
+        from sentence_transformers import SentenceTransformer
+
+        texts = [chunk.text for chunk in chunks]
+        model = SentenceTransformer(str(self.embedding_model_dir), device=self.device)
+        embeddings = model.encode(
+            texts,
+            normalize_embeddings=True,
+            show_progress_bar=True,
+            batch_size=batch_size,
+        )
+        embeddings = np.ascontiguousarray(embeddings, dtype=np.float32)
+        index = faiss.IndexFlatIP(embeddings.shape[1])
+        index.add(embeddings)
+
+        tokenized_corpus = [tokenize_zh(text) for text in texts]
+        bm25 = BM25Okapi(tokenized_corpus)
+        faiss_bytes = faiss.serialize_index(index).tobytes()
+        bm25_bytes = pickle.dumps(bm25)
+
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        # 由 Path 处理 Unicode 路径，FAISS 只负责生成索引字节。
+        (self.index_dir / "faiss.index").write_bytes(faiss_bytes)
+        (self.index_dir / "bm25.pkl").write_bytes(bm25_bytes)
+        with (self.index_dir / "chunks.jsonl").open("w", encoding="utf-8") as stream:
+            for chunk in chunks:
+                stream.write(chunk.model_dump_json() + "\n")
