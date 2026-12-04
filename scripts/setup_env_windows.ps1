@@ -1,5 +1,5 @@
 ﻿# Windows 11 零基础环境一键初始化脚本（国内网络优化版）
-# 用法：在 PowerShell 中打开 d:\Antigravity1 目录，执行：
+# 用法：在 PowerShell 中打开项目根目录，执行：
 #   powershell -ExecutionPolicy Bypass -File .\scripts\setup_env_windows.ps1
 
 $ErrorActionPreference = "Stop"

@@ -1,7 +1,4 @@
-"""Step 04：FAISS 稠密检索 + BM25 稀疏检索 + RRF 倒数秩融合召回器。
-
-对应编码任务卡：docs/deepseek_prompts/step_04_hybrid_retriever.md
-"""
+"""FAISS 稠密检索 + BM25 稀疏检索 + RRF 倒数秩融合召回器。"""
 
 from __future__ import annotations
 

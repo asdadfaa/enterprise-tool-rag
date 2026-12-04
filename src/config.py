@@ -10,7 +10,7 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# 项目根目录（自动定位到 d:\Antigravity1 或容器内 /app）
+# 项目根目录（自动定位到本地项目目录或容器内 /app）
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 

@@ -1,7 +1,4 @@
-"""Step 03：BGE 稠密向量索引（FAISS）与稀疏关键词索引（BM25）构建与持久化。
-
-对应编码任务卡：docs/deepseek_prompts/step_03_indexer.md
-"""
+"""BGE 稠密向量索引（FAISS）与稀疏关键词索引（BM25）构建与持久化。"""
 
 from __future__ import annotations
 

@@ -1,7 +1,4 @@
-"""Step 01：PDF 结构化保表解析与页眉页脚清洗模块。
-
-对应编码任务卡：docs/deepseek_prompts/step_01_pdf_parser.md
-"""
+"""PDF 结构化保表解析与页眉页脚清洗模块。"""
 
 from __future__ import annotations
 

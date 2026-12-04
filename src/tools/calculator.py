@@ -1,6 +1,5 @@
-"""Step 06：基于 AST 语法树白名单的安全计算器与标准化财务核算工具。
+"""基于 AST 语法树白名单的安全计算器与标准化财务核算工具。
 
-对应编码任务卡：docs/deepseek_prompts/step_06_calculator_tool.md
 仅通过 AST 白名单求值，避免动态执行用户输入。
 """
 

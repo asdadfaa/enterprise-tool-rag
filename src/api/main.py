@@ -1,7 +1,4 @@
-"""Step 09：FastAPI 服务入口（提供 /health、/api/docs、/api/ask、/api/ask/stream 与静态首页）。
-
-对应编码任务卡：docs/deepseek_prompts/step_09_fastapi_and_web.md
-"""
+"""FastAPI 服务入口（提供 /health、/api/docs、/api/ask、/api/ask/stream 与静态首页）。"""
 
 from __future__ import annotations
 

@@ -21,3 +21,9 @@ data/index/
 .DS_Store
 Thumbs.db
 .hallmark/
+.uv-cache/
+
+# 本地私有协作配置（不纳入公开仓库）
+AGENTS.md
+docs/deepseek_prompts/
+docs/eval_report_template.md

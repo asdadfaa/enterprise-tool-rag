@@ -61,7 +61,7 @@ def main() -> None:
     req = AskRequest(question="测试问题")
     resp = AskResponse(question=req.question, answer="测试回答[[1]]", is_refusal=False)
     assert resp.question == "测试问题"
-    print("\n全部工程骨架冒烟检查通过！现在可以按 docs/deepseek_prompts/README.md 逐步推进。")
+    print("\n全部工程骨架冒烟检查通过！")
 
 
 if __name__ == "__main__":

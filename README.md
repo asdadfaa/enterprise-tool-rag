@@ -1,4 +1,4 @@
-# 企业多源知识库 AI 助手（Enterprise Agentic RAG）
+# 企业多源知识库 AI 助手（Enterprise Tool-Augmented RAG）
 
 面向企业规章制度与上市公司财报摘要场景构建的检索增强生成（RAG）问答系统。核心聚焦 **PDF 保表解析、原子清单索引、双路混合检索与交叉编码重排、确定性页码引用溯源、Function Calling AST 安全数值核算、带限流/鉴权的 SSE 流式工作台** 与 **40 题四阶段独立归因消融评测**。
 
@@ -53,9 +53,7 @@
 │   └── draft_eval_questions.py # 基于 chunks.jsonl 抽样起草评测题初稿脚本
 ├── docs/
 │   ├── corpus_guide.md         # 推荐公开语料清单与首日环境操作指南
-│   ├── eval_report.md          # 40 题真实三轮消融评测报告与 Bad Case 归因
-│   ├── eval_report_template.md # 评测报告通用模板
-│   └── deepseek_prompts/       # Step 01 ~ Step 10 模块化编码任务卡
+│   └── eval_report.md          # 40 题真实四阶段消融评测报告与 Bad Case 归因
 └── tests/
     ├── smoke_check.py          # 工程骨架与契约连通性冒烟检查
     └── test_*.py               # 覆盖全链路的 293 项离线单元与 API 测试

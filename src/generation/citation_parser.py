@@ -1,7 +1,4 @@
-"""Step 07：编号锚定（[[id]]）解析、越界拦截与确定性页码回填模块。
-
-对应编码任务卡：docs/deepseek_prompts/step_07_citation_parser.md
-"""
+"""编号锚定（[[id]]）解析、越界拦截与确定性页码回填模块。"""
 
 from __future__ import annotations
 

@@ -1,7 +1,4 @@
-"""Step 08：RAG 核心生成编排服务（上下文组装 + DeepSeek Function Calling 循环 + SSE 流式输出）。
-
-对应编码任务卡：docs/deepseek_prompts/step_08_rag_service.md
-"""
+"""RAG 核心生成编排服务（上下文组装 + DeepSeek Function Calling 循环 + SSE 流式输出）。"""
 
 from __future__ import annotations
 

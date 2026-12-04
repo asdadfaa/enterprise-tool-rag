@@ -1,7 +1,4 @@
-"""Step 05：基于 BAAI/bge-reranker-base 的交叉编码重排与低置信度拒答判定。
-
-对应编码任务卡：docs/deepseek_prompts/step_05_reranker.md
-"""
+"""基于 BAAI/bge-reranker-base 的交叉编码重排与低置信度拒答判定。"""
 
 from __future__ import annotations
 

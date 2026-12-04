@@ -1,7 +1,4 @@
-"""Step 02：保表与章节面包屑感知的结构化切块模块。
-
-对应编码任务卡：docs/deepseek_prompts/step_02_chunker.md
-"""
+"""保表与章节面包屑感知的结构化切块模块。"""
 
 from __future__ import annotations
 
