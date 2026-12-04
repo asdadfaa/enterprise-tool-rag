@@ -5,11 +5,16 @@
 
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import threading
+import time
+from collections import OrderedDict, deque
 from collections.abc import Iterator
+from math import ceil
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -29,6 +34,54 @@ if static_dir.is_dir():
 
 _rag_service: RAGService | None = None
 _service_lock = threading.Lock()
+_rate_lock = threading.Lock()
+_request_times: OrderedDict[str, deque[float]] = OrderedDict()
+
+
+def require_access_token(request: Request) -> None:
+    token = os.getenv("API_ACCESS_TOKEN", "").strip()
+    if not token:
+        return
+    expected = token.encode("utf-8")
+    scheme, _, bearer = request.headers.get("Authorization", "").partition(" ")
+    api_key = request.headers.get("X-API-Key", "")
+    if (scheme.lower() == "bearer" and hmac.compare_digest(bearer.encode("utf-8"), expected)) or (
+        hmac.compare_digest(api_key.encode("utf-8"), expected)
+    ):
+        return
+    raise HTTPException(status_code=401, detail="访问口令缺失或无效。", headers={"WWW-Authenticate": "Bearer"})
+
+
+def enforce_rate_limit(request: Request, _: None = Depends(require_access_token)) -> None:
+    try:
+        limit = int(os.getenv("API_RATE_LIMIT_PER_MIN", "30"))
+    except ValueError:
+        limit = 30
+    if limit <= 0:
+        return
+    ip = request.client.host if request.client else ""
+    with _rate_lock:
+        now = time.monotonic()
+        cutoff = now - 60
+        # 按最近一次放行时间排列，清理整条窗口均已过期的客户端。
+        while _request_times and next(iter(_request_times.values()))[-1] <= cutoff:
+            _request_times.popitem(last=False)
+        timestamps = _request_times.setdefault(ip, deque())
+        while timestamps and timestamps[0] <= cutoff:
+            timestamps.popleft()
+        if len(timestamps) >= limit:
+            retry_after = ceil(timestamps[len(timestamps) - limit] + 60 - now)
+            raise HTTPException(
+                status_code=429, detail="请求过于频繁，请稍后重试。", headers={"Retry-After": str(retry_after)}
+            )
+        timestamps.append(now)
+        _request_times.move_to_end(ip)
+
+
+def reset_api_guards() -> None:
+    """清除限流窗口，便于测试隔离。"""
+    with _rate_lock:
+        _request_times.clear()
 
 
 def get_rag_service() -> RAGService:
@@ -92,7 +145,7 @@ def list_knowledge_docs() -> dict[str, list[str]]:
     return {"documents": docs}
 
 
-@app.post("/api/ask", response_model=AskResponse)
+@app.post("/api/ask", response_model=AskResponse, dependencies=[Depends(enforce_rate_limit)])
 def ask_endpoint(request: AskRequest, service: RAGService = Depends(get_rag_service)) -> AskResponse:
     """返回完整的 JSON 问答结果。"""
     try:
@@ -109,7 +162,7 @@ def _safe_sse_stream(service: RAGService, request: AskRequest) -> Iterator[str]:
         yield f"data: {json.dumps(error, ensure_ascii=False)}\n\n"
 
 
-@app.post("/api/ask/stream")
+@app.post("/api/ask/stream", dependencies=[Depends(enforce_rate_limit)])
 def ask_stream_endpoint(
     request: AskRequest, service: RAGService = Depends(get_rag_service)
 ) -> StreamingResponse:

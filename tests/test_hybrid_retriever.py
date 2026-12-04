@@ -1,3 +1,4 @@
+import json
 import pickle
 import sys
 from types import SimpleNamespace
@@ -56,6 +57,7 @@ def index_paths(tmp_path, monkeypatch):
 @pytest.mark.parametrize("missing", ["faiss.index", "bm25.pkl", "chunks.jsonl"])
 def test_missing_index_file_names_rebuild_command(index_paths, missing):
     index_dir, model_dir = index_paths
+    (index_dir / "index_manifest.json").unlink(missing_ok=True)
     (index_dir / missing).unlink()
 
     with pytest.raises(FileNotFoundError, match=r"uv run python scripts/build_index\.py") as error:
@@ -79,6 +81,7 @@ def test_model_directory_must_exist_and_be_nonempty(index_paths, path_type):
 @pytest.mark.parametrize("mismatched_index", ["faiss.index", "bm25.pkl"])
 def test_index_counts_must_match(index_paths, mismatched_index):
     index_dir, model_dir = index_paths
+    (index_dir / "index_manifest.json").unlink(missing_ok=True)
     artifact = index_dir / mismatched_index
     if mismatched_index == "faiss.index":
         artifact.write_bytes(faiss.serialize_index(faiss.IndexFlatIP(2)).tobytes())
@@ -86,6 +89,37 @@ def test_index_counts_must_match(index_paths, mismatched_index):
         artifact.write_bytes(pickle.dumps(BM25Okapi([["差旅", "住宿"]])))
 
     with pytest.raises(ValueError, match=r"条数不一致.*uv run python scripts/build_index\.py"):
+        HybridRetriever(index_dir, model_dir, device="cpu")
+
+
+def test_loads_legacy_index_without_manifest(index_paths):
+    index_dir, model_dir = index_paths
+    (index_dir / "index_manifest.json").unlink(missing_ok=True)
+    retriever = HybridRetriever(index_dir, model_dir, device="cpu")
+    assert len(retriever.chunks) == 5
+
+
+@pytest.mark.parametrize("filename", ["faiss.index", "bm25.pkl", "chunks.jsonl"])
+@pytest.mark.parametrize("change", ["same-size", "larger", "missing"])
+def test_manifest_rejects_changed_or_missing_artifact(index_paths, filename, change):
+    index_dir, model_dir = index_paths
+    path = index_dir / filename
+    if change == "missing":
+        path.unlink()
+    else:
+        data = path.read_bytes()
+        path.write_bytes(bytes([data[0] ^ 1]) + data[1:] if change == "same-size" else data + b" ")
+    with pytest.raises(ValueError, match=f"索引清单.*{filename}"):
+        HybridRetriever(index_dir, model_dir, device="cpu")
+
+
+def test_manifest_rejects_wrong_chunk_count(index_paths):
+    index_dir, model_dir = index_paths
+    path = index_dir / "index_manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["chunk_count"] = 4
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="索引清单.*chunk_count"):
         HybridRetriever(index_dir, model_dir, device="cpu")
 
 
@@ -102,6 +136,7 @@ def test_invalid_query_or_limit_skips_encoding(retriever, query, top_k):
 
 def test_dense_only_search_strips_query_and_preserves_real_faiss_order(index_paths):
     index_dir, model_dir = index_paths
+    (index_dir / "index_manifest.json").unlink()
     chunks_path = index_dir / "chunks.jsonl"
     with chunks_path.open("a", encoding="utf-8") as stream:
         stream.write("\n  \n")

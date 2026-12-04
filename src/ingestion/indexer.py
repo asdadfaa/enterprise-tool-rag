@@ -5,10 +5,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import pickle
 import re
+from contextlib import ExitStack
 from pathlib import Path
 from string import punctuation
+from tempfile import NamedTemporaryFile
 
 import faiss
 import jieba
@@ -25,6 +30,18 @@ _STOP_WORDS = set(
     "的 了 在 是 和 与 或 及 文档 章节 正文 吗 呢 啊 吧 就 都 而 对 为 "
     "等 中 上 下 于 将 可 以 被 把 这 那".split()
 )
+
+
+def index_file_metadata(data: bytes) -> dict[str, int | str]:
+    return {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _stage_file(target: Path, data: bytes, cleanup: ExitStack) -> Path:
+    with NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False) as stream:
+        temporary = Path(stream.name)
+        cleanup.callback(temporary.unlink, missing_ok=True)
+        stream.write(data)
+    return temporary
 
 
 def tokenize_zh(text: str) -> list[str]:
@@ -88,13 +105,30 @@ class IndexBuilder:
 
         tokenized_corpus = [tokenize_zh(text) for text in texts]
         bm25 = BM25Okapi(tokenized_corpus)
-        faiss_bytes = faiss.serialize_index(index).tobytes()
-        bm25_bytes = pickle.dumps(bm25)
+        artifacts = {
+            "faiss.index": faiss.serialize_index(index).tobytes(),
+            "bm25.pkl": pickle.dumps(bm25),
+            "chunks.jsonl": "".join(chunk.model_dump_json() + "\n" for chunk in chunks).encode("utf-8"),
+        }
 
         self.index_dir.mkdir(parents=True, exist_ok=True)
-        # 由 Path 处理 Unicode 路径，FAISS 只负责生成索引字节。
-        (self.index_dir / "faiss.index").write_bytes(faiss_bytes)
-        (self.index_dir / "bm25.pkl").write_bytes(bm25_bytes)
-        with (self.index_dir / "chunks.jsonl").open("w", encoding="utf-8") as stream:
-            for chunk in chunks:
-                stream.write(chunk.model_dump_json() + "\n")
+        with ExitStack() as cleanup:
+            staged = {
+                self.index_dir / name: _stage_file(self.index_dir / name, data, cleanup)
+                for name, data in artifacts.items()
+            }
+            for target, temporary in staged.items():
+                os.replace(temporary, target)
+
+            files = {}
+            for target in staged:
+                with target.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    metadata = {"size": stream.tell(), "sha256": digest}
+                if metadata != index_file_metadata(artifacts[target.name]):
+                    raise ValueError(f"发布索引时 {target.name} 已被替换，请重新构建索引。")
+                files[target.name] = metadata
+            manifest = {"schema_version": 1, "chunk_count": len(chunks), "files": files}
+            manifest_path = self.index_dir / "index_manifest.json"
+            temporary = _stage_file(manifest_path, json.dumps(manifest).encode("utf-8"), cleanup)
+            os.replace(temporary, manifest_path)

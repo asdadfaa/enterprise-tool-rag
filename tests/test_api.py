@@ -2,6 +2,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from time import sleep
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -23,11 +24,15 @@ PRIVATE_MARKER = "synthetic-private-error-marker"
 
 @pytest.fixture(autouse=True)
 def service_factory(monkeypatch):
+    monkeypatch.delenv("API_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("API_RATE_LIMIT_PER_MIN", raising=False)
     factory = Mock(side_effect=AssertionError("Unexpected RAG service construction"))
     monkeypatch.setattr(main, "RAGService", factory)
     main.reset_rag_service()
+    main.reset_api_guards()
     yield factory
     main.reset_rag_service()
+    main.reset_api_guards()
 
 
 @pytest.fixture
@@ -166,6 +171,56 @@ def test_ask_returns_response_and_passes_override(client, fake_service):
     assert response.status_code == 200
     assert response.json() == fake_service.ask.return_value.model_dump()
     fake_service.ask.assert_called_once_with(AskRequest(question=QUESTION, override=OVERRIDE))
+
+
+@pytest.mark.parametrize("path", ["/api/ask", "/api/ask/stream"])
+def test_ask_is_open_by_default(client, fake_service, path):
+    assert client.post(path, json={"question": QUESTION}).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/api/ask", "/api/ask/stream"])
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}, {"X-API-Key": "wrong"}])
+def test_requires_access_token_before_initializing_rag(client, service_factory, monkeypatch, path, headers):
+    monkeypatch.setenv("API_ACCESS_TOKEN", " test-token ")
+    assert client.post(path, json={"question": QUESTION}, headers=headers).status_code == 401
+    service_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/api/ask", "/api/ask/stream"])
+@pytest.mark.parametrize("headers", [{"Authorization": "Bearer test-token"}, {"X-API-Key": "test-token"}])
+def test_accepts_either_access_token_header(client, fake_service, monkeypatch, path, headers):
+    monkeypatch.setenv("API_ACCESS_TOKEN", " test-token ")
+    assert client.post(path, json={"question": QUESTION}, headers=headers).status_code == 200
+
+
+def test_rate_limit_shares_window_across_routes_and_keeps_public_routes_open(
+    client, fake_service, local_settings, monkeypatch
+):
+    monkeypatch.setenv("API_RATE_LIMIT_PER_MIN", "2")
+    monkeypatch.setenv("API_ACCESS_TOKEN", "test-token")
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(main, "time", SimpleNamespace(monotonic=clock))
+    headers = {"X-API-Key": "test-token"}
+
+    assert client.post("/api/ask", json={"question": QUESTION}).status_code == 401
+    assert client.post("/api/ask", json={"question": QUESTION}, headers=headers).status_code == 200
+    clock.return_value = 120.0
+    assert client.post("/api/ask/stream", json={"question": QUESTION}, headers=headers).status_code == 200
+    limited = client.post("/api/ask", json={"question": QUESTION}, headers=headers)
+    assert limited.status_code == 429
+    assert limited.headers["Retry-After"] == "40"
+    assert client.get("/health").status_code == 200
+    assert client.get("/").status_code == 200
+    with TestClient(main.app, client=("another-client", 12345)) as other_client:
+        assert other_client.post("/api/ask", json={"question": QUESTION}, headers=headers).status_code == 200
+    clock.return_value = 160.0
+    assert client.post("/api/ask/stream", json={"question": QUESTION}, headers=headers).status_code == 200
+
+
+def test_non_positive_rate_limit_disables_guard(client, fake_service, monkeypatch):
+    monkeypatch.setenv("API_RATE_LIMIT_PER_MIN", "0")
+    for _ in range(31):
+        assert client.post("/api/ask", json={"question": QUESTION}).status_code == 200
 
 
 @pytest.mark.parametrize("question", ["", "问" * 1001], ids=["empty", "too-long"])

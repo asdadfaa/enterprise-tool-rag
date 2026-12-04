@@ -1,5 +1,6 @@
 import csv
 import json
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -138,12 +139,17 @@ def test_answerable_refusal_skips_judge_even_when_numbers_match():
     client.chat.completions.create.assert_not_called()
 
 
-def test_numeric_match_locks_score_and_keeps_judge_hallucination():
-    client = judge('{"score": 0, "is_hallucination": true, "reason": "附带虚构结论"}')
-    item = evaluator.evaluate_single_sample(sample(category="numerical_calc", key_numbers=["100"]), response(), client)
-    assert (item.answer_score, item.is_hallucination) == (1.0, True)
-    assert "附带虚构结论" in item.judge_reason
-    client.chat.completions.create.assert_called_once()
+@pytest.mark.parametrize(("judge_score", "expected"), [(0, 0.0), (0.5, 1.0), (1, 1.0)])
+def test_numeric_match_respects_judge_and_keeps_hallucination(judge_score, expected):
+    client = judge(json.dumps({"score": judge_score, "is_hallucination": True, "reason": "单位核查"}))
+    item = evaluator.evaluate_single_sample(
+        sample(category="numerical_calc", key_numbers=["100"]), response("营业额为 100 万元。"), client
+    )
+    assert (item.answer_score, item.is_hallucination) == (expected, True)
+    assert "单位核查" in item.judge_reason
+    messages = client.chat.completions.create.call_args.kwargs["messages"]
+    assert json.loads(messages[-1]["content"])["deterministic_numbers_matched"] is True
+    assert "实体、单位与正负方向" in messages[0]["content"]
 
 
 def test_numeric_miss_falls_back_to_semantic_judgment_with_evidence_and_tool_trace():
@@ -180,7 +186,7 @@ def test_judge_normalizes_numeric_scores(raw_score, expected):
 def test_judge_invalid_results_do_not_interrupt_evaluation(content):
     item = evaluator.evaluate_single_sample(sample(), response(), judge(content))
     assert (item.answer_score, item.is_hallucination) == (0.0, False)
-    assert "Judge" in item.judge_reason
+    assert item.judge_reason.startswith("Judge 未判定")
 
 
 @pytest.mark.parametrize(("category", "keys", "expected"), [("single_hop", [], 0.0), ("numerical_calc", ["100"], 1.0)])
@@ -189,6 +195,7 @@ def test_judge_exception_preserves_deterministic_score(category, keys, expected)
     client.chat.completions.create.side_effect = TimeoutError("mock timeout")
     item = evaluator.evaluate_single_sample(sample(category=category, key_numbers=keys), response(), client)
     assert (item.answer_score, item.is_hallucination) == (expected, False)
+    assert item.judge_reason.startswith("Judge 未判定")
     assert "TimeoutError" in item.judge_reason
     if keys:
         assert "数值命中" in item.judge_reason
@@ -230,6 +237,15 @@ def test_empty_aggregation_returns_zero_metrics():
     assert set(result.model_dump(exclude={"experiment_name"}).values()) == {0}
 
 
+def test_aggregation_excludes_unjudged_items_from_hallucination_rate():
+    unjudged = evaluator.evaluate_single_sample(sample(), response(), judge("坏数据"))
+    hallucinated = evaluator.evaluate_single_sample(
+        sample(qid="Q2"), response(), judge('{"score": 0, "is_hallucination": true, "reason": "无证据"}')
+    )
+    assert evaluator.aggregate_results("demo", [unjudged, hallucinated]).hallucination_rate == 1.0
+    assert evaluator.aggregate_results("demo", [unjudged]).hallucination_rate == 0.0
+
+
 def write_dataset(path, samples):
     path.write_text("".join(row.model_dump_json() + "\n" for row in samples), encoding="utf-8")
 
@@ -246,14 +262,14 @@ def test_suite_reuses_rag_and_judge_across_all_presets(tmp_path, monkeypatch):
     reports = evaluator.run_ablation_suite(dataset, output)
 
     assert [report.experiment_name for report in reports] == [
-        "v0.1_baseline_dense", "v0.2_hybrid_rerank", "v0.3_full_agentic_rag",
+        "v0.1_baseline_dense", "v0.15_hybrid_no_rerank", "v0.2_hybrid_rerank", "v0.3_full_agentic_rag",
     ]
     factory.assert_called_once_with()
     overrides = [call.args[0].override for call in service.ask.call_args_list]
     assert [(o.use_hybrid, o.use_rerank, o.use_tools, o.top_k) for o in overrides] == [
-        (False, False, False, 5), (True, True, False, 5), (True, True, True, 5),
+        (False, False, False, 5), (True, False, False, 5), (True, True, False, 5), (True, True, True, 5),
     ]
-    assert service.client.chat.completions.create.call_count == 3
+    assert service.client.chat.completions.create.call_count == 4
     assert (output / "ablation_summary.md").is_file()
 
 
@@ -263,10 +279,12 @@ def test_resume_repairs_tail_and_exports_all_rows_in_dataset_order(tmp_path, dam
     dataset = tmp_path / "dataset.jsonl"
     write_dataset(dataset, [sample(), sample(qid="Q2", category="numerical_calc", question="第二题")])
     checkpoint = tmp_path / f"{preset}_details.jsonl"
-    saved = detail("Q2", "numerical_calc", 0.5, 1.0, 0.5, 2.0, 0.007)
-    checkpoint.write_bytes(saved.model_dump_json().encode("utf-8") + damaged)
     service = Mock(ask=Mock(return_value=response(pages=[("年报.pdf", 1), ("年报.pdf", 2)])))
     client = judge()
+    evaluator.run_ablation_suite(dataset, tmp_path, [preset], service, client)
+    service.ask.reset_mock()
+    saved = detail("Q2", "numerical_calc", 0.5, 1.0, 0.5, 2.0, 0.007)
+    checkpoint.write_bytes(saved.model_dump_json().encode("utf-8") + damaged)
 
     report, = evaluator.run_ablation_suite(dataset, tmp_path, [preset], service, client)
 
@@ -290,6 +308,74 @@ def test_resume_repairs_tail_and_exports_all_rows_in_dataset_order(tmp_path, dam
 
     assert evaluator.run_ablation_suite(dataset, tmp_path, [preset], service, client) == [report]
     service.ask.assert_called_once()
+
+
+@pytest.mark.parametrize("change", ["dataset", "index", "preset", "missing-meta", "invalid-meta"])
+def test_checkpoint_rejects_unverified_scores_and_no_resume_replaces_them(tmp_path, monkeypatch, change):
+    preset = "v0.1_baseline_dense"
+    dataset = tmp_path / "dataset.jsonl"
+    output = tmp_path / "reports"
+    index_dir = tmp_path / "index"
+    index_dir.mkdir()
+    chunks = index_dir / "chunks.jsonl"
+    chunks.write_bytes(b"old index")
+    monkeypatch.setattr(evaluator, "settings", SimpleNamespace(index_dir=index_dir, deepseek_model="mock"))
+    write_dataset(dataset, [sample()])
+    service = Mock(ask=Mock(return_value=response()))
+    client = judge()
+    evaluator.run_ablation_suite(dataset, output, [preset], service, client)
+    meta = output / f"{preset}_checkpoint.meta.json"
+    original = json.loads(meta.read_text(encoding="utf-8"))["fingerprint"]
+    assert len(original) == 64
+    details = output / f"{preset}_details.jsonl"
+    old_details = details.read_bytes()
+    if change == "dataset":
+        write_dataset(dataset, [sample(question="同编号的新题目")])
+    elif change == "index":
+        chunks.write_bytes(b"new index")
+    elif change == "preset":
+        updated = evaluator.ABLATION_PRESETS[preset].model_copy(update={"top_k": 4})
+        monkeypatch.setitem(evaluator.ABLATION_PRESETS, preset, updated)
+    elif change == "missing-meta":
+        meta.unlink()
+    else:
+        meta.write_text("坏数据", encoding="utf-8")
+
+    service.ask.reset_mock()
+    service.ask.return_value = response("重新评分的回答")
+    with pytest.raises(ValueError, match="--output-dir.*--no-resume"):
+        evaluator.run_ablation_suite(dataset, output, [preset], service, client)
+    service.ask.assert_not_called()
+    assert details.read_bytes() == old_details
+
+    evaluator.run_ablation_suite(dataset, output, [preset], service, client, resume=False)
+    service.ask.assert_called_once()
+    assert EvalItemResult.model_validate_json(details.read_bytes()).pred_answer == "重新评分的回答"
+    current = json.loads(meta.read_text(encoding="utf-8"))["fingerprint"]
+    assert (current != original) is (change in {"dataset", "index", "preset"})
+    evaluator.run_ablation_suite(dataset, output, [preset], service, client)
+    service.ask.assert_called_once()
+
+
+def test_summary_reports_unjudged_counts(tmp_path):
+    dataset = tmp_path / "dataset.jsonl"
+    write_dataset(dataset, [sample(), sample(qid="Q2")])
+    service = Mock(ask=Mock(return_value=response()))
+    evaluator.run_ablation_suite(dataset, tmp_path, ["v0.1_baseline_dense"], service, judge("坏数据"))
+    _, _, header, _, row, *_ = (tmp_path / "ablation_summary.md").read_text(encoding="utf-8").splitlines()
+    columns = [cell.strip() for cell in header.split("|")]
+    assert [cell.strip() for cell in row.split("|")][columns.index("Judge未判定")] == "2"
+
+
+def test_cli_no_resume_disables_checkpoint_reuse(tmp_path, monkeypatch):
+    dataset = tmp_path / "dataset.jsonl"
+    monkeypatch.setattr(sys, "argv", [
+        "evaluator", "--dataset", str(dataset), "--output-dir", str(tmp_path), "--no-resume",
+    ])
+    run = Mock()
+    monkeypatch.setattr(evaluator, "run_ablation_suite", run)
+    evaluator.main()
+    run.assert_called_once_with(dataset, tmp_path, None, resume=False)
 
 
 def test_suite_flushes_completed_items_before_rag_failure(tmp_path):

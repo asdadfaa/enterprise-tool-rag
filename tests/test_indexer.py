@@ -1,3 +1,5 @@
+import hashlib
+import json
 import pickle
 import sys
 from types import SimpleNamespace
@@ -83,6 +85,19 @@ def test_build_round_trips_aligned_indexes_in_chinese_path(tmp_path, monkeypatch
     chunks_path = index_dir / "chunks.jsonl"
     for path in (faiss_path, bm25_path, chunks_path):
         assert path.is_file() and path.stat().st_size > 0
+    manifest_path = index_dir / "index_manifest.json"
+    assert json.loads(manifest_path.read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "chunk_count": 3,
+        "files": {
+            path.name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            for path in (faiss_path, bm25_path, chunks_path)
+            for data in [path.read_bytes()]
+        },
+    }
+    assert {path.name for path in index_dir.iterdir()} == {
+        "faiss.index", "bm25.pkl", "chunks.jsonl", "index_manifest.json",
+    }
 
     index = faiss.deserialize_index(np.frombuffer(faiss_path.read_bytes(), dtype=np.uint8))
     assert index.ntotal == len(chunks)

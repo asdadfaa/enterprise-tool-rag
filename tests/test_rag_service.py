@@ -386,3 +386,8 @@ def test_stream_keeps_nonfinite_tool_arguments_as_raw_json(number, result_prefix
 
     assert events[1]["record"]["arguments"] == {"_raw": arguments}
     assert events[1]["record"]["result"].startswith(result_prefix)
+def test_system_prompt_requires_original_breakdown_before_tool_total():
+    assert (
+        "当用户要求分别列出多项、多个主体或各期明细数据时，即使你调用计算工具求出了合计值，"
+        "回答中也必须先逐项列出各自的原始分项数值，再给出汇总结果，严禁只输出总和而遗漏分项明细。"
+    ) in rag_service.SYSTEM_PROMPT
