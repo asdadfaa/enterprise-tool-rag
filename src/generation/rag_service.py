@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from collections.abc import Iterator
@@ -33,14 +34,20 @@ SYSTEM_PROMPT = """你是一位严谨的企业知识库 AI 助手。请严格且
 4. 当用户要求分别列出多项、多个主体或各期明细数据时，即使你调用计算工具求出了合计值，回答中也必须先逐项列出各自的原始分项数值，再给出汇总结果，严禁只输出总和而遗漏分项明细。"""
 
 
+_SOURCE_TAG_RE = re.compile(r"(?i)<(/?source\b)")
+
+
 def format_sources_xml(chunks: list[RetrievedChunk]) -> str:
-    """将 Top-K 切片格式化为带编号的 `<source id="1" doc="..." page="...">` XML 文本块。"""
+    """将 Top-K 切片格式化为带编号的 `<source id="1" doc="..." page="...">` XML 文本块（防标签逃逸注入）。"""
     blocks: list[str] = []
     for idx, item in enumerate(chunks, start=1):
         c = item.chunk
+        safe_doc = html.escape(c.doc_name, quote=True)
+        safe_section = html.escape(c.section_path, quote=True)
+        safe_text = _SOURCE_TAG_RE.sub(r"&lt;\1", c.text)
         blocks.append(
-            f'<source id="{idx}" doc="{c.doc_name}" page="{c.page_num}" '
-            f'section="{c.section_path}">\n{c.text}\n</source>'
+            f'<source id="{idx}" doc="{safe_doc}" page="{c.page_num}" '
+            f'section="{safe_section}">\n{safe_text}\n</source>'
         )
     return "\n\n".join(blocks)
 
@@ -59,7 +66,11 @@ class RAGService:
             api_key = self.settings.deepseek_api_key.strip()
             if not api_key or "replace-with" in api_key:
                 raise ValueError("缺少有效的 DEEPSEEK_API_KEY，请在 .env 中配置真实密钥。")
-            client = OpenAI(api_key=api_key, base_url=self.settings.deepseek_base_url)
+            client = OpenAI(
+                api_key=api_key,
+                base_url=self.settings.deepseek_base_url,
+                timeout=30.0,
+            )
         self.client = client
         self.retriever = HybridRetriever() if retriever is None else retriever
         self.reranker = LocalReranker() if reranker is None else reranker

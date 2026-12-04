@@ -28,11 +28,13 @@ RUN pip install --no-cache-dir \
     "numpy>=1.26.0,<3.0.0" \
     "tqdm>=4.66.0"
 
-# 2. 拷贝业务源码与静态前端（models 与 data 通过 docker-compose volume 挂载）
-COPY src ./src
-COPY static ./static
-COPY scripts ./scripts
+# 2. 拷贝业务源码与静态前端（models 与 data 通过 docker-compose volume 挂载），并切至非 root 运行
+RUN useradd --create-home --shell /bin/bash appuser
+COPY --chown=appuser:appuser src ./src
+COPY --chown=appuser:appuser static ./static
+COPY --chown=appuser:appuser scripts ./scripts
 
+USER appuser
 EXPOSE 8000
 
 # 使用内置 Python 探针做健康检查，无需额外 apt-get 安装 curl
