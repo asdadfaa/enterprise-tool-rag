@@ -3,18 +3,985 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>企业知识库 AI 助手</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 880px; margin: 48px auto; padding: 0 20px; color: #1f2937; line-height: 1.6; }
-    .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 24px; background: #f9fafb; }
-    code { background: #e5e7eb; padding: 2px 6px; border-radius: 4px; }
-  </style>
+  <meta name="description" content="企业多源知识库审计工作台：保表混合检索、BGE 重排阈值拒答、AST 安全计算工具与确定性页码引用溯源。" />
+  <title>企业多源知识库审计工作台</title>
+  <link rel="stylesheet" href="/static/app.css?v=2" />
 </head>
 <body>
-  <div class="card">
-    <h2>企业知识库 AI 助手 — 前端骨架已就位</h2>
-    <p>后端健康检查接口：<a href="/health">/health</a> ｜ Swagger 接口调试文档：<a href="/docs">/docs</a></p>
-    <p>推进到<strong>第 4 周（Step 09）</strong>时，复制 <code>docs/deepseek_prompts/step_09_fastapi_and_web.md</code> 给 DeepSeek，即可将本文件替换为支持 <strong>SSE 流式打字机回答 + 点击角标展开原文页码卡片 + 检索耗时/工具轨迹调试栏</strong> 的完整单页应用。</p>
-  </div>
+  <header class="topbar">
+    <div class="container topbar__inner">
+      <div class="brand">
+        <h1 class="brand__title">企业知识库审计工作台</h1>
+        <p class="brand__sub">双路保表检索、安全工具核算与页码确定性溯源</p>
+      </div>
+      <div class="topbar__actions">
+        <span id="health-status" class="status-chip" role="status" aria-live="polite" data-state="loading">检查服务状态</span>
+        <button id="rail-toggle" type="button" class="btn rail-toggle" aria-expanded="false" aria-controls="control-rail">策略面板</button>
+        <button id="clear-chat" type="button" class="btn">清空记录</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container workbench">
+    <aside id="control-rail" class="rail" aria-label="知识库文档与检索策略控制栏">
+      <section class="rail__section" aria-labelledby="docs-heading">
+        <div class="rail__head">
+          <h2 id="docs-heading" class="rail__title">已入库企业文档</h2>
+          <button id="refresh-docs" type="button" class="btn">刷新</button>
+        </div>
+        <div id="docs-region">
+          <div class="skeleton-stack" aria-label="正在加载文档列表">
+            <div class="skeleton-line"></div>
+            <div class="skeleton-line"></div>
+            <div class="skeleton-line"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="rail__section" aria-labelledby="pipeline-heading">
+        <div class="rail__head">
+          <h2 id="pipeline-heading" class="rail__title">流水线消融开关</h2>
+          <span id="pipeline-preset" class="mode-badge">V3 全量</span>
+        </div>
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <input id="opt-hybrid" type="checkbox" checked />
+            <span class="toggle-row__label">
+              <span class="toggle-row__name">双路混合检索</span>
+              <span class="toggle-row__hint">词频与向量倒数秩融合；关闭仅单路向量</span>
+            </span>
+          </label>
+          <label class="toggle-row">
+            <input id="opt-rerank" type="checkbox" checked />
+            <span class="toggle-row__label">
+              <span class="toggle-row__name">BGE-Reranker 重排</span>
+              <span class="toggle-row__hint">交叉精排并启用低置信度零成本拒答</span>
+            </span>
+          </label>
+          <label class="toggle-row">
+            <input id="opt-tools" type="checkbox" checked />
+            <span class="toggle-row__label">
+              <span class="toggle-row__name">AST 安全计算工具</span>
+              <span class="toggle-row__hint">财务同比与报销汇总交由确定性计算器</span>
+            </span>
+          </label>
+        </div>
+        <div class="topk-row">
+          <label for="opt-topk">上下文切片 Top-K</label>
+          <select id="opt-topk" class="topk-select">
+            <option value="3">3</option>
+            <option value="5" selected>5</option>
+            <option value="8">8</option>
+            <option value="10">10</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="rail__section" aria-labelledby="samples-heading">
+        <div class="rail__head">
+          <h2 id="samples-heading" class="rail__title">实战验证示例题</h2>
+        </div>
+        <div class="sample-list">
+          <button type="button" class="sample-btn" data-question="海康威视2024年全年营业收入同比2023年增长了百分之多少？">
+            <span class="sample-btn__text">海康 2024 营收同比计算</span>
+          </button>
+          <button type="button" class="sample-btn" data-question="差旅报销系统报错 ERR-4012 怎么处理？">
+            <span class="sample-btn__text">差旅系统 ERR-4012 排查</span>
+          </button>
+          <button type="button" class="sample-btn" data-question="普通员工在旺季去一线城市出差住3晚，住宿报销上限一共是多少元？">
+            <span class="sample-btn__text">旺季一线出差 3 晚限额</span>
+          </button>
+          <button type="button" class="sample-btn" data-question="海康威视2025年营业收入是多少？">
+            <span class="sample-btn__text">海康 2025 营收伪相关拒答</span>
+          </button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="main-pane" aria-label="流式问答与出处核验区">
+      <div id="transcript" class="transcript" aria-live="polite">
+        <article id="empty-stage" class="empty-stage">
+          <h2 class="empty-stage__title">输入财报或制度问题，实时检验检索、计算与页码溯源</h2>
+          <p class="empty-stage__desc">右侧每条回答均通过 SSE 实时流式推送；生成结束后由后端确定性回填真实 PDF 页码，点击正文蓝色角标即可展开对应原文摘录。左侧策略开关可现场切换消融配置。</p>
+          <div class="spec-grid">
+            <div class="spec-col">
+              <h3 class="spec-col__title">双路召回与重排</h3>
+              <p class="spec-col__text">展开检索轨迹表查看每段切片的页码与交叉重排置信度，低分无关题零成本直接拒答。</p>
+            </div>
+            <div class="spec-col">
+              <h3 class="spec-col__title">工具核算铭牌</h3>
+              <p class="spec-col__text">触发多步加减乘除或财务同比时，墨色铭牌实时显示 AST 计算器入参与精确结果。</p>
+            </div>
+            <div class="spec-col">
+              <h3 class="spec-col__title">页码确定性锚定</h3>
+              <p class="spec-col__text">越界角标在定稿阶段自动剔除，点击正文角标与下方原文卡片双向定位高亮。</p>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <form id="ask-form" class="composer" novalidate>
+        <label for="question-input" class="composer__label">提出问题</label>
+        <div class="composer__row">
+          <textarea
+            id="question-input"
+            class="composer__input"
+            rows="2"
+            maxlength="1000"
+            placeholder="例如：海康威视2024年全年营业收入同比2023年增长了百分之多少？"
+          ></textarea>
+          <div class="composer__actions">
+            <button id="stop-btn" type="button" class="btn btn--danger" hidden>停止生成</button>
+            <button id="send-btn" type="submit" class="btn btn--primary">发送提问</button>
+          </div>
+        </div>
+        <p id="composer-hint" class="composer__hint">Enter 发送提问，Shift+Enter 换行；可在左侧实时切换 V1/V2/V3 策略开关。</p>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const healthEl = document.getElementById("health-status");
+      const docsRegion = document.getElementById("docs-region");
+      const refreshDocsBtn = document.getElementById("refresh-docs");
+      const railEl = document.getElementById("control-rail");
+      const railToggleBtn = document.getElementById("rail-toggle");
+      const clearChatBtn = document.getElementById("clear-chat");
+      const transcriptEl = document.getElementById("transcript");
+      const emptyStageEl = document.getElementById("empty-stage");
+      const askForm = document.getElementById("ask-form");
+      const questionInput = document.getElementById("question-input");
+      const sendBtn = document.getElementById("send-btn");
+      const stopBtn = document.getElementById("stop-btn");
+      const composerHint = document.getElementById("composer-hint");
+      const presetBadge = document.getElementById("pipeline-preset");
+      const optHybrid = document.getElementById("opt-hybrid");
+      const optRerank = document.getElementById("opt-rerank");
+      const optTools = document.getElementById("opt-tools");
+      const optTopK = document.getElementById("opt-topk");
+      const sampleBtns = Array.from(document.querySelectorAll(".sample-btn"));
+
+      let activeController = null;
+      let turnCounter = 0;
+
+      function escapeHtml(text) {
+        return String(text ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function renderInlineMarkdown(text, turnId, enableCiteButtons) {
+        const codeSpans = [];
+        let escaped = escapeHtml(text);
+
+        escaped = escaped.replace(/`([^`\n]+)`/g, function (_, code) {
+          const idx = codeSpans.push("<code>" + code + "</code>") - 1;
+          return "\u0000CODE" + idx + "\u0000";
+        });
+
+        escaped = escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+
+        if (enableCiteButtons) {
+          escaped = escaped.replace(/\[\[(\d+)\]\]/g, function (_, num) {
+            return (
+              '<button type="button" class="cite-badge" data-turn="' +
+              turnId +
+              '" data-ref="' +
+              num +
+              '" aria-label="查看引用来源 ' +
+              num +
+              '">[' +
+              num +
+              "]</button>"
+            );
+          });
+        }
+
+        escaped = escaped.replace(/\u0000CODE(\d+)\u0000/g, function (_, idx) {
+          return codeSpans[Number(idx)] || "";
+        });
+        return escaped;
+      }
+
+      function stripChunkHeader(text) {
+        return String(text || "").replace(/^\[文档:[^\r\n]*?\|[ \t]*章节:[^\r\n]*?\][ \t]*(?:\r?\n|$)/, "");
+      }
+
+      function normalizeBrokenTableLines(source) {
+        const rawLines = source.split("\n");
+        const out = [];
+        for (let i = 0; i < rawLines.length; i += 1) {
+          const cur = rawLines[i];
+          if (
+            cur.trim().startsWith("|") &&
+            !cur.trim().endsWith("|") &&
+            i + 1 < rawLines.length &&
+            rawLines[i + 1].includes("|") &&
+            !rawLines[i + 1].trim().startsWith("|")
+          ) {
+            out.push(cur.trimEnd() + rawLines[i + 1].trimStart());
+            i += 1;
+          } else {
+            out.push(cur);
+          }
+        }
+        return out;
+      }
+
+      function isNumericCell(text) {
+        const s = String(text || "").trim();
+        return /^[+-]?\d[\d,]*(?:\.\d+)?%?$/.test(s);
+      }
+
+      function buildRichTableHtml(headers, bodyRows, turnId, enableCiteButtons) {
+        const colCount = Math.max(
+          headers.length,
+          bodyRows.reduce(function (m, r) {
+            return Math.max(m, r.length);
+          }, 0)
+        );
+        const padRow = function (row) {
+          const copy = row.slice();
+          while (copy.length < colCount) copy.push("");
+          return copy;
+        };
+
+        const rawHead = padRow(headers);
+        const cleanRows = bodyRows
+          .map(padRow)
+          .filter(function (row) {
+            return row.some(function (cell) {
+              return cell !== "";
+            });
+          });
+
+        let subHead = null;
+        if (
+          cleanRows.length >= 2 &&
+          cleanRows[0][0] === "" &&
+          cleanRows[0].every(function (c) {
+            return !isNumericCell(c);
+          })
+        ) {
+          subHead = cleanRows.shift();
+        }
+
+        const headCells = [];
+        for (let c = 0; c < rawHead.length; c += 1) {
+          const label = rawHead[c];
+          if (c === 0 && !label) {
+            headCells.push("<th>指标项目</th>");
+            continue;
+          }
+          if (/^\d{4}$/.test(label) && c + 1 < rawHead.length && rawHead[c + 1] === "年") {
+            headCells.push('<th colspan="2">' + escapeHtml(label + " 年") + "</th>");
+            c += 1;
+            continue;
+          }
+          headCells.push("<th>" + renderInlineMarkdown(label || "-", turnId, enableCiteButtons) + "</th>");
+        }
+
+        let thead = "<thead><tr>" + headCells.join("") + "</tr>";
+        if (subHead) {
+          thead +=
+            '<tr class="subhead">' +
+            subHead
+              .map(function (cell, idx) {
+                const text = idx === 0 && !cell ? "" : cell || "-";
+                return "<th>" + renderInlineMarkdown(text, turnId, enableCiteButtons) + "</th>";
+              })
+              .join("") +
+            "</tr>";
+        }
+        thead += "</thead>";
+
+        const tbody =
+          "<tbody>" +
+          cleanRows
+            .map(function (cells) {
+              return (
+                "<tr>" +
+                cells
+                  .map(function (cell, idx) {
+                    const classes = [];
+                    if (idx > 0 && isNumericCell(cell)) {
+                      classes.push("is-num");
+                      if (cell.endsWith("%")) {
+                        if (cell.startsWith("-")) classes.push("is-neg");
+                        else if (parseFloat(cell) > 0) classes.push("is-pos");
+                      }
+                    }
+                    const clsAttr = classes.length ? ' class="' + classes.join(" ") + '"' : "";
+                    return (
+                      "<td" +
+                      clsAttr +
+                      ">" +
+                      renderInlineMarkdown(cell || "-", turnId, enableCiteButtons) +
+                      "</td>"
+                    );
+                  })
+                  .join("") +
+                "</tr>"
+              );
+            })
+            .join("") +
+          "</tbody>";
+
+        return '<div class="evidence-table-wrap"><table class="evidence-table">' + thead + tbody + "</table></div>";
+      }
+
+      function renderMarkdown(rawText, turnId, enableCiteButtons) {
+        const source = String(rawText || "").replace(/\r\n/g, "\n");
+        if (!source.trim()) {
+          return "";
+        }
+
+        const lines = normalizeBrokenTableLines(source);
+        const html = [];
+        let i = 0;
+
+        while (i < lines.length) {
+          const line = lines[i];
+
+          if (/^\s*```/.test(line)) {
+            const codeLines = [];
+            i += 1;
+            while (i < lines.length && !/^\s*```/.test(lines[i])) {
+              codeLines.push(escapeHtml(lines[i]));
+              i += 1;
+            }
+            if (i < lines.length) i += 1;
+            html.push("<pre><code>" + codeLines.join("\n") + "</code></pre>");
+            continue;
+          }
+
+          if (
+            line.includes("|") &&
+            i + 1 < lines.length &&
+            /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])
+          ) {
+            const parseRawCells = function (row) {
+              return row
+                .trim()
+                .replace(/^\|/, "")
+                .replace(/\|$/, "")
+                .split("|")
+                .map(function (cell) {
+                  return cell.trim();
+                });
+            };
+            const headers = parseRawCells(line);
+            i += 2;
+            const bodyRows = [];
+            while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+              bodyRows.push(parseRawCells(lines[i]));
+              i += 1;
+            }
+            html.push(buildRichTableHtml(headers, bodyRows, turnId, enableCiteButtons));
+            continue;
+          }
+
+          if (/^\s*[-*]\s+/.test(line)) {
+            const items = [];
+            while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+              items.push(
+                "<li>" +
+                  renderInlineMarkdown(lines[i].replace(/^\s*[-*]\s+/, ""), turnId, enableCiteButtons) +
+                  "</li>"
+              );
+              i += 1;
+            }
+            html.push("<ul>" + items.join("") + "</ul>");
+            continue;
+          }
+
+          if (/^\s*\d+\.\s+/.test(line)) {
+            const items = [];
+            while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+              items.push(
+                "<li>" +
+                  renderInlineMarkdown(lines[i].replace(/^\s*\d+\.\s+/, ""), turnId, enableCiteButtons) +
+                  "</li>"
+              );
+              i += 1;
+            }
+            html.push("<ol>" + items.join("") + "</ol>");
+            continue;
+          }
+
+          if (line.trim() === "") {
+            i += 1;
+            continue;
+          }
+
+          const paraLines = [];
+          while (
+            i < lines.length &&
+            lines[i].trim() !== "" &&
+            !/^\s*```/.test(lines[i]) &&
+            !/^\s*[-*]\s+/.test(lines[i]) &&
+            !/^\s*\d+\.\s+/.test(lines[i])
+          ) {
+            paraLines.push(renderInlineMarkdown(lines[i], turnId, enableCiteButtons));
+            i += 1;
+          }
+          html.push("<p>" + paraLines.join("<br />") + "</p>");
+        }
+
+        return html.join("");
+      }
+
+      function getOverrideConfig() {
+        return {
+          use_hybrid: optHybrid.checked,
+          use_rerank: optRerank.checked,
+          use_tools: optTools.checked,
+          top_k: Number(optTopK.value) || 5,
+        };
+      }
+
+      function updatePresetLabel() {
+        const cfg = getOverrideConfig();
+        let label = "自定义组合";
+        if (cfg.use_hybrid && cfg.use_rerank && cfg.use_tools) {
+          label = "V3 全量";
+        } else if (cfg.use_hybrid && !cfg.use_rerank && !cfg.use_tools) {
+          label = "V2 双路 RRF";
+        } else if (!cfg.use_hybrid && !cfg.use_rerank && !cfg.use_tools) {
+          label = "V1 纯向量";
+        }
+        presetBadge.textContent = label;
+      }
+
+      async function loadHealth() {
+        healthEl.dataset.state = "loading";
+        healthEl.textContent = "检查服务状态";
+        try {
+          const res = await fetch("/health");
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          const deviceText = String(data.device || "cpu").toUpperCase();
+          if (data.index_ready) {
+            healthEl.dataset.state = "ready";
+            healthEl.textContent = "索引就绪 (" + deviceText + ")";
+          } else {
+            healthEl.dataset.state = "error";
+            healthEl.textContent = "索引未构建 (" + deviceText + ")";
+          }
+        } catch (err) {
+          healthEl.dataset.state = "error";
+          healthEl.textContent = "服务离线";
+        }
+      }
+
+      async function loadDocs() {
+        docsRegion.innerHTML =
+          '<div class="skeleton-stack" aria-label="正在加载文档列表">' +
+          '<div class="skeleton-line"></div>' +
+          '<div class="skeleton-line"></div>' +
+          '<div class="skeleton-line"></div>' +
+          "</div>";
+        try {
+          const res = await fetch("/api/docs");
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          const docs = Array.isArray(data.documents) ? data.documents : [];
+          if (docs.length === 0) {
+            docsRegion.innerHTML =
+              '<div class="state-note">data/raw_docs/ 目录暂无 PDF 文件。放入文档后运行 scripts/build_index.py 即可检索。</div>';
+            return;
+          }
+          const items = docs
+            .map(function (name, idx) {
+              const num = String(idx + 1).padStart(2, "0");
+              return (
+                '<li class="doc-list__item">' +
+                "<span>" +
+                escapeHtml(name) +
+                "</span>" +
+                '<span class="doc-list__index">' +
+                num +
+                "</span>" +
+                "</li>"
+              );
+            })
+            .join("");
+          docsRegion.innerHTML = '<ul class="doc-list">' + items + "</ul>";
+        } catch (err) {
+          docsRegion.innerHTML =
+            '<div class="state-note state-note--error">' +
+            "<span>文档清单加载失败，请确认 FastAPI 服务正在运行。</span>" +
+            '<button type="button" class="btn" id="retry-docs-btn">重试加载</button>' +
+            "</div>";
+          const retryBtn = document.getElementById("retry-docs-btn");
+          if (retryBtn) {
+            retryBtn.addEventListener("click", loadDocs);
+          }
+        }
+      }
+
+      function setBusy(busy) {
+        sendBtn.disabled = busy;
+        questionInput.disabled = busy;
+        optHybrid.disabled = busy;
+        optRerank.disabled = busy;
+        optTools.disabled = busy;
+        optTopK.disabled = busy;
+        sampleBtns.forEach(function (btn) {
+          btn.disabled = busy;
+        });
+        stopBtn.hidden = !busy;
+        composerHint.textContent = busy
+          ? "正在通过 SSE 接收检索、计算与生成事件..."
+          : "Enter 发送提问，Shift+Enter 换行；可在左侧实时切换 V1/V2/V3 策略开关。";
+      }
+
+      function createTurnCard(question, cfg) {
+        emptyStageEl.hidden = true;
+        turnCounter += 1;
+        const turnId = "turn-" + turnCounter;
+        const modeSummary = [
+          cfg.use_hybrid ? "混合检索" : "纯向量",
+          cfg.use_rerank ? "重排开" : "重排关",
+          cfg.use_tools ? "计算器开" : "计算器关",
+          "Top-" + cfg.top_k,
+        ].join(" / ");
+
+        const article = document.createElement("article");
+        article.className = "turn";
+        article.id = turnId;
+        article.innerHTML =
+          '<header class="turn__question">' +
+          '<p class="turn__qtext">' +
+          escapeHtml(question) +
+          "</p>" +
+          '<span class="turn__meta">' +
+          escapeHtml(modeSummary) +
+          "</span>" +
+          "</header>" +
+          '<div class="turn__body">' +
+          '<div class="js-retrieval"></div>' +
+          '<div class="tool-plates js-tools" hidden></div>' +
+          '<div class="js-status"><span class="streaming-note">正在检索并重排知识库切片...</span></div>' +
+          '<div class="answer-prose js-answer"></div>' +
+          '<div class="js-citations"></div>' +
+          "</div>" +
+          '<footer class="telemetry-bar js-telemetry" hidden></footer>';
+
+        transcriptEl.appendChild(article);
+        article.scrollIntoView({ behavior: "smooth", block: "end" });
+        return {
+          turnId: turnId,
+          root: article,
+          retrievalEl: article.querySelector(".js-retrieval"),
+          toolsEl: article.querySelector(".js-tools"),
+          statusEl: article.querySelector(".js-status"),
+          answerEl: article.querySelector(".js-answer"),
+          citationsEl: article.querySelector(".js-citations"),
+          telemetryEl: article.querySelector(".js-telemetry"),
+        };
+      }
+
+      function renderRetrievalTrace(container, chunks) {
+        if (!Array.isArray(chunks) || chunks.length === 0) {
+          container.innerHTML = '<div class="state-note">本轮未召回任何知识库切片。</div>';
+          return;
+        }
+        const rows = chunks
+          .map(function (item, idx) {
+            const c = item.chunk || {};
+            const score = typeof item.rerank_score === "number" ? item.rerank_score.toFixed(4) : "0.0000";
+            const rrf = typeof item.rrf_score === "number" ? item.rrf_score.toFixed(4) : "0.0000";
+            return (
+              "<tr>" +
+              "<td>[" +
+              (idx + 1) +
+              "]</td>" +
+              "<td>" +
+              escapeHtml(c.doc_name || "") +
+              "</td>" +
+              "<td>第 " +
+              escapeHtml(c.page_num || "-") +
+              " 页</td>" +
+              "<td>" +
+              escapeHtml(score) +
+              "</td>" +
+              "<td>" +
+              escapeHtml(rrf) +
+              "</td>" +
+              "</tr>"
+            );
+          })
+          .join("");
+
+        container.innerHTML =
+          '<details class="trace-details">' +
+          "<summary>" +
+          "<span>召回上下文切片（共 " +
+          chunks.length +
+          " 条）</span>" +
+          "<span>展开查看重排得分</span>" +
+          "</summary>" +
+          '<div class="trace-table-wrap">' +
+          '<table class="trace-table">' +
+          "<thead><tr><th>编号</th><th>文档</th><th>页码</th><th>Rerank 分</th><th>RRF 分</th></tr></thead>" +
+          "<tbody>" +
+          rows +
+          "</tbody>" +
+          "</table>" +
+          "</div>" +
+          "</details>";
+      }
+
+      function appendToolPlate(container, record) {
+        container.hidden = false;
+        const plate = document.createElement("div");
+        plate.className = "tool-plate";
+        const argsText = JSON.stringify(record.arguments || {});
+        plate.innerHTML =
+          '<div class="tool-plate__head">' +
+          '<span class="tool-plate__name">工具调用 ' +
+          escapeHtml(record.tool_name || "") +
+          "</span>" +
+          "<span>AST 确定性核算</span>" +
+          "</div>" +
+          '<div class="tool-plate__args">' +
+          escapeHtml(argsText) +
+          "</div>" +
+          '<div class="tool-plate__result">' +
+          escapeHtml(record.result || "") +
+          "</div>";
+        container.appendChild(plate);
+      }
+
+      function renderCitations(container, citations, retrievedChunks, turnId) {
+        if (!Array.isArray(citations) || citations.length === 0) {
+          container.innerHTML = "";
+          return;
+        }
+        const chunkList = Array.isArray(retrievedChunks) ? retrievedChunks : [];
+        const rowsHtml = citations
+          .map(function (cit) {
+            const refId = Number(cit.ref_id);
+            const section = cit.section_path ? " " + cit.section_path : "";
+            const fullChunk = chunkList[refId - 1] && chunkList[refId - 1].chunk;
+            const evidenceText = fullChunk && fullChunk.text ? stripChunkHeader(fullChunk.text) : cit.snippet || "";
+            const hasFull = Boolean(fullChunk && fullChunk.text);
+            return (
+              '<div class="citation-row" data-turn="' +
+              turnId +
+              '" data-ref="' +
+              refId +
+              '">' +
+              '<button type="button" class="citation-row__trigger" aria-expanded="false">' +
+              '<span class="citation-row__main">' +
+              '<span class="citation-row__id">[' +
+              refId +
+              "]</span>" +
+              '<span class="citation-row__doc">' +
+              escapeHtml(cit.doc_name || "") +
+              "</span>" +
+              '<span class="citation-row__page">第 ' +
+              escapeHtml(cit.page_num || "-") +
+              " 页</span>" +
+              '<span class="citation-row__section">' +
+              escapeHtml(section) +
+              "</span>" +
+              "</span>" +
+              '<span class="citation-row__toggle">展开原文</span>' +
+              "</button>" +
+              '<div class="citation-row__snippet" hidden>' +
+              renderMarkdown(evidenceText, turnId, false) +
+              (hasFull ? '<p class="evidence-note">已展示完整入库原文切片（数值列右对齐，支持左右滚动核对）</p>' : "") +
+              "</div>" +
+              "</div>"
+            );
+          })
+          .join("");
+
+        container.innerHTML =
+          '<div class="citations-block">' +
+          '<h3 class="citations-block__title">核验出处卡片（点击角标或条目展开原文）</h3>' +
+          rowsHtml +
+          "</div>";
+      }
+
+      function renderTelemetry(container, resp) {
+        const lat = resp.latency_ms || {};
+        const tok = resp.token_usage || {};
+        const cost = typeof resp.cost_rmb === "number" ? resp.cost_rmb.toFixed(6) : "0.000000";
+        const items = [
+          ["检索", (lat.retrieve_ms ?? 0) + " ms"],
+          ["重排", (lat.rerank_ms ?? 0) + " ms"],
+          ["生成", (lat.llm_ms ?? 0) + " ms"],
+          ["总耗时", (lat.total_ms ?? 0) + " ms"],
+          [
+            "Tokens",
+            (tok.prompt_tokens ?? 0) +
+              " / " +
+              (tok.completion_tokens ?? 0) +
+              " (缓存命中 " +
+              (tok.cache_hit_tokens ?? 0) +
+              ")",
+          ],
+          ["估算成本", "¥" + cost],
+        ];
+        container.innerHTML = items
+          .map(function (pair) {
+            return (
+              '<span class="telemetry-item">' +
+              '<span class="telemetry-item__label">' +
+              escapeHtml(pair[0]) +
+              "</span>" +
+              '<span class="telemetry-item__value">' +
+              escapeHtml(pair[1]) +
+              "</span>" +
+              "</span>"
+            );
+          })
+          .join("");
+        container.hidden = false;
+      }
+
+      function toggleCitationRow(row, forceExpand) {
+        const trigger = row.querySelector(".citation-row__trigger");
+        const snippet = row.querySelector(".citation-row__snippet");
+        const toggleLabel = row.querySelector(".citation-row__toggle");
+        if (!trigger || !snippet) return;
+        const nextOpen = typeof forceExpand === "boolean" ? forceExpand : snippet.hidden;
+        snippet.hidden = !nextOpen;
+        trigger.setAttribute("aria-expanded", String(nextOpen));
+        row.classList.toggle("is-active", nextOpen);
+        if (toggleLabel) {
+          toggleLabel.textContent = nextOpen ? "收起原文" : "展开原文";
+        }
+      }
+
+      function highlightCitation(turnId, refId) {
+        const turnEl = document.getElementById(turnId);
+        if (!turnEl) return;
+        const rows = turnEl.querySelectorAll(".citation-row");
+        rows.forEach(function (row) {
+          const isTarget = Number(row.dataset.ref) === Number(refId);
+          toggleCitationRow(row, isTarget);
+          if (isTarget) {
+            row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        });
+      }
+
+      function renderTurnError(turn, message, question, cfg) {
+        turn.statusEl.innerHTML =
+          '<div class="state-note state-note--error">' +
+          "<span>" +
+          escapeHtml(message) +
+          "</span>" +
+          '<button type="button" class="btn js-retry-turn">重试提问</button>' +
+          "</div>";
+        const retryBtn = turn.statusEl.querySelector(".js-retry-turn");
+        if (retryBtn) {
+          retryBtn.addEventListener("click", function () {
+            sendQuestion(question, cfg);
+          });
+        }
+      }
+
+      async function sendQuestion(rawQuestion, forcedCfg) {
+        const question = String(rawQuestion || "").trim();
+        if (!question || activeController) return;
+
+        const cfg = forcedCfg || getOverrideConfig();
+        const turn = createTurnCard(question, cfg);
+        const controller = new AbortController();
+        activeController = controller;
+        setBusy(true);
+
+        let draftText = "";
+        let doneReceived = false;
+
+        try {
+          const response = await fetch("/api/ask/stream", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question: question, override: cfg }),
+            signal: controller.signal,
+          });
+
+          if (!response.ok) {
+            let detail = "请求失败（HTTP " + response.status + "）";
+            try {
+              const errBody = await response.json();
+              if (errBody && errBody.detail) {
+                detail = typeof errBody.detail === "string" ? errBody.detail : detail;
+              }
+            } catch (_) {}
+            renderTurnError(turn, detail, question, cfg);
+            return;
+          }
+
+          if (!response.body) {
+            renderTurnError(turn, "浏览器不支持流式响应读取。", question, cfg);
+            return;
+          }
+
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let buffer = "";
+
+          function handleFrame(frame) {
+            const lines = frame.split(/\r?\n/);
+            const dataLines = [];
+            for (let idx = 0; idx < lines.length; idx += 1) {
+              if (lines[idx].startsWith("data:")) {
+                dataLines.push(lines[idx].slice(5).trimStart());
+              }
+            }
+            if (dataLines.length === 0) return;
+            const payload = JSON.parse(dataLines.join("\n"));
+
+            if (payload.type === "retrieval") {
+              renderRetrievalTrace(turn.retrievalEl, payload.chunks);
+              turn.statusEl.innerHTML = '<span class="streaming-note">检索完成，正在生成回答...</span>';
+            } else if (payload.type === "tool") {
+              appendToolPlate(turn.toolsEl, payload.record || {});
+              draftText = "";
+              turn.statusEl.innerHTML = '<span class="streaming-note">工具核算完成，正在整理结论...</span>';
+            } else if (payload.type === "token") {
+              draftText += String(payload.delta || "");
+              turn.answerEl.innerHTML = renderMarkdown(draftText, turn.turnId, false);
+            } else if (payload.type === "done") {
+              doneReceived = true;
+              const resp = payload.response || {};
+              turn.statusEl.innerHTML = resp.is_refusal
+                ? '<div class="refusal-banner">已触发无依据防幻觉拒答（未找到足够知识库依据）。</div>'
+                : "";
+              turn.answerEl.innerHTML = renderMarkdown(resp.answer || "", turn.turnId, true);
+              renderCitations(turn.citationsEl, resp.citations || [], resp.retrieved_chunks || [], turn.turnId);
+              renderTelemetry(turn.telemetryEl, resp);
+            } else if (payload.type === "error") {
+              doneReceived = true;
+              renderTurnError(turn, payload.message || "流式生成中断，请稍后重试。", question, cfg);
+            }
+          }
+
+          while (true) {
+            const result = await reader.read();
+            if (result.done) {
+              buffer += decoder.decode();
+              break;
+            }
+            buffer += decoder.decode(result.value, { stream: true });
+            const parts = buffer.split(/\r?\n\r?\n/);
+            buffer = parts.pop() || "";
+            for (let p = 0; p < parts.length; p += 1) {
+              if (parts[p].trim()) {
+                handleFrame(parts[p]);
+              }
+            }
+          }
+
+          if (buffer.trim()) {
+            handleFrame(buffer);
+          }
+
+          if (!doneReceived) {
+            renderTurnError(turn, "连接意外结束，未收到最终校验结果。", question, cfg);
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            turn.statusEl.innerHTML = '<div class="state-note">已手动停止本次生成。</div>';
+          } else {
+            renderTurnError(turn, "网络请求异常，请确认本地 FastAPI 服务正常运行。", question, cfg);
+          }
+        } finally {
+          activeController = null;
+          setBusy(false);
+        }
+      }
+
+      transcriptEl.addEventListener("click", function (event) {
+        const badge = event.target.closest(".cite-badge");
+        if (badge) {
+          highlightCitation(badge.dataset.turn, badge.dataset.ref);
+          return;
+        }
+        const trigger = event.target.closest(".citation-row__trigger");
+        if (trigger) {
+          const row = trigger.closest(".citation-row");
+          if (row) toggleCitationRow(row);
+        }
+      });
+
+      askForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        const q = questionInput.value.trim();
+        if (!q) {
+          composerHint.textContent = "请先输入问题再发送。";
+          questionInput.focus();
+          return;
+        }
+        questionInput.value = "";
+        sendQuestion(q);
+      });
+
+      questionInput.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          askForm.requestSubmit();
+        }
+      });
+
+      stopBtn.addEventListener("click", function () {
+        if (activeController) {
+          activeController.abort();
+        }
+      });
+
+      sampleBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const q = btn.dataset.question || "";
+          if (!q) return;
+          if (railEl.classList.contains("is-open")) {
+            railEl.classList.remove("is-open");
+            railToggleBtn.setAttribute("aria-expanded", "false");
+          }
+          sendQuestion(q);
+        });
+      });
+
+      [optHybrid, optRerank, optTools, optTopK].forEach(function (el) {
+        el.addEventListener("change", updatePresetLabel);
+      });
+
+      refreshDocsBtn.addEventListener("click", function () {
+        loadHealth();
+        loadDocs();
+      });
+
+      railToggleBtn.addEventListener("click", function () {
+        const nextOpen = !railEl.classList.contains("is-open");
+        railEl.classList.toggle("is-open", nextOpen);
+        railToggleBtn.setAttribute("aria-expanded", String(nextOpen));
+      });
+
+      clearChatBtn.addEventListener("click", function () {
+        if (activeController) {
+          activeController.abort();
+        }
+        Array.from(transcriptEl.querySelectorAll(".turn")).forEach(function (node) {
+          node.remove();
+        });
+        emptyStageEl.hidden = false;
+      });
+
+      updatePresetLabel();
+      loadHealth();
+      loadDocs();
+    })();
+  </script>
 </body>
 </html>

@@ -5,10 +5,16 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+import json
+import threading
+from collections.abc import Iterator
+
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from src.config import PROJECT_ROOT, settings
+from src.generation.rag_service import RAGService
 from src.schemas import AskRequest, AskResponse
 
 app = FastAPI(
@@ -16,6 +22,46 @@ app = FastAPI(
     version="0.1.0",
     description="支持保表混合检索、Cross-Encoder 重排、确定性页码引用溯源与 Function Calling 安全计算",
 )
+
+static_dir = PROJECT_ROOT / "static"
+if static_dir.is_dir():
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+_rag_service: RAGService | None = None
+_service_lock = threading.Lock()
+
+
+def get_rag_service() -> RAGService:
+    """在首次问答请求时初始化服务，后续请求复用实例。"""
+    global _rag_service
+
+    service = _rag_service
+    if service is not None:
+        return service
+
+    with _service_lock:
+        if _rag_service is None:
+            try:
+                _rag_service = RAGService()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="知识库索引尚未构建或本地模型缺失，请先运行 scripts/download_models.py 与 scripts/build_index.py",
+                ) from None
+            except ValueError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="服务尚未完成初始化配置，请检查 .env 中的 DEEPSEEK_API_KEY 或重建知识库索引。",
+                ) from None
+        return _rag_service
+
+
+def reset_rag_service() -> None:
+    """清除缓存的服务实例，便于测试隔离。"""
+    global _rag_service
+
+    with _service_lock:
+        _rag_service = None
 
 
 @app.get("/health")
@@ -32,7 +78,10 @@ def health_check() -> dict[str, object]:
 @app.get("/")
 def serve_homepage() -> FileResponse:
     """托管单页前端应用 static/index.html。"""
-    return FileResponse(PROJECT_ROOT / "static" / "index.html")
+    index_path = PROJECT_ROOT / "static" / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(status_code=404, detail="首页文件不存在。")
+    return FileResponse(index_path, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/docs")
@@ -44,6 +93,29 @@ def list_knowledge_docs() -> dict[str, list[str]]:
 
 
 @app.post("/api/ask", response_model=AskResponse)
-def ask_endpoint(request: AskRequest) -> AskResponse:
-    """同步 JSON 问答接口（需在 Step 09 接入懒加载单例 RAGService）。"""
-    raise NotImplementedError("请使用 docs/deepseek_prompts/step_09_fastapi_and_web.md 指导 DeepSeek 完善")
+def ask_endpoint(request: AskRequest, service: RAGService = Depends(get_rag_service)) -> AskResponse:
+    """返回完整的 JSON 问答结果。"""
+    try:
+        return service.ask(request)
+    except Exception:
+        raise HTTPException(status_code=500, detail="问答处理失败，请稍后重试。") from None
+
+
+def _safe_sse_stream(service: RAGService, request: AskRequest) -> Iterator[str]:
+    try:
+        yield from service.ask_stream(request)
+    except Exception:
+        error = {"type": "error", "message": "流式生成中断，请稍后重试。"}
+        yield f"data: {json.dumps(error, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/ask/stream")
+def ask_stream_endpoint(
+    request: AskRequest, service: RAGService = Depends(get_rag_service)
+) -> StreamingResponse:
+    """逐帧返回 SSE 事件。"""
+    return StreamingResponse(
+        _safe_sse_stream(service, request),
+        media_type="text/event-stream; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
